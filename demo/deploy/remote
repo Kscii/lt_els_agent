@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Usage: deploy/remote user@linux-host preflight|publish|rollback|status|stop
+set -euo pipefail
+cd "$(dirname "$0")/.."
+host=${1:?ssh alias}
+[[ "$host" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$ ]] || exit 2
+opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes)
+case ${2:-preflight} in
+preflight) ssh "${opts[@]}" "$host" bash -s < deploy/preflight.sh;;
+publish|rollback)
+    mode=$2
+    tag=$(date -u +%Y%m%dT%H%M%S)-$$
+    if [[ $mode = publish ]]; then
+        ssh "${opts[@]}" "$host" bash -s < deploy/preflight.sh
+        ssh "${opts[@]}" "$host" "umask 077; mkdir -p lt-els-demo/releases/$tag"
+        flags=(-r --exclude='__pycache__' --exclude='.*' --exclude='*.key' --exclude='*.pem' --exclude='*.crt' --exclude=node_modules --exclude=dist --exclude=test-results -e "ssh ${opts[*]}")
+        rsync "${flags[@]}" backend frontend bench tdengine deploy config "$host:lt-els-demo/releases/$tag/demo/"
+        (cd ../production && rsync "${flags[@]}" --exclude=deployment.yaml --exclude=devices.yaml agent mcp config deploy prompts skills pyproject.toml uv.lock "$host:lt-els-demo/releases/$tag/production/")
+    fi
+    ssh "${opts[@]}" "$host" bash -s -- "$mode" "$tag" <<'REMOTE'
+set -euo pipefail
+umask 077
+cd "$HOME/lt-els-demo"
+export ELS_STATE=$PWD/state
+if [[ -f runtime.env ]]; then set -a; source ./runtime.env; set +a; fi
+old=$(readlink current || true)
+if [[ $1 = publish ]]; then
+    new=releases/$2
+    bash "$new/demo/deploy/manage" prepare
+    bash "$new/demo/deploy/manage" seed
+else
+    new=$(readlink previous)
+fi
+test -f "$new/demo/deploy/manage"
+if [[ -n $old ]]; then bash "$old/demo/deploy/manage" stop; fi
+if bash "$new/demo/deploy/manage" start; then
+    if [[ -n $old ]]; then ln -sfn "$old" previous; fi
+    ln -sfn "$new" current
+else
+    if [[ -n $old ]]; then bash "$old/demo/deploy/manage" start; fi
+    exit 1
+fi
+REMOTE
+;;
+status|stop|logs) ssh "${opts[@]}" "$host" "cd lt-els-demo; export ELS_STATE=\$PWD/state; if test -f runtime.env; then set -a; . ./runtime.env; set +a; fi; bash current/demo/deploy/manage $2";;
+*) exit 2;;
+esac

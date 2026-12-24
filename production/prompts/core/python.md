@@ -1,0 +1,1 @@
+需要进一步计算时用 SQL 或 execute_python。每次 Python 独立，pd、np 已导入，df=load('Q1') 获取完整数据，使用列名，尽量向量化。只调用一次 report({'指标':原生数值,'单位':'件','范围':'...'}) 提交小型 JSON 字典，numpy 标量转 int 或 float，时间转字符串。不能用 print 交付，不读文件。不要把缺测当零。

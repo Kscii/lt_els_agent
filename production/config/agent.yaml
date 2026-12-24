@@ -1,0 +1,68 @@
+# LT ELS Agent 运行配置。默认读取此文件，可用 ELS_CONFIG 指定另一份完整 YAML，重启后生效。
+# 外部 YAML 字段须与本文件一致。整型参数须为正，summary_retries 和 max_repairs 可为 0。
+# ELS 后端同步压缩、会话和延迟采样设置，前端请求不能覆盖。服务认证固定为 mTLS。
+# 连接地址、设备目录和证书身份见 deployment.example.yaml，密钥单独保管。
+transport:
+  gzip_level: 3                  # ELS 发送端使用 1 到 9 级。所有部署固定 gzip，不能关闭。
+  max_wire_bytes: 16777216       # 压缩包上限 16 MiB，网关也应执行。
+  max_json_bytes: 16777216       # 解压后的 JSON 上限 16 MiB，边解压边计量。
+  sse_heartbeat_seconds: 15      # 无业务事件时发送注释心跳，代理关闭流缓冲。
+
+model:
+  name: qwen4-35b-a3b-ud-iq4_xs  # 示例模型 ID，部署时核对实际服务名。
+  enable_thinking: false         # 当前版本固定为 false，启用时启动校验会拒绝。
+  temperature: 0.1               # 实验起点，按现场回归调整。
+  window_tokens: 131072          # 与推理服务声明的上下文窗口取较小值。
+  max_input_tokens: null         # null 时沿用有效窗口，服务另有限制时填写其输入上限。
+  answer_tokens: 4096            # 每次主调用预留输出，还要满足实际服务上限。
+  classification_tokens: 8       # 只接受完整的单个 0 或 1。
+
+# 输入按实际消息和工具计量。硬上限取有效输入上限与有效窗口减 answer_tokens 的较小值。
+# 每轮最多尝试一次整理，可在其中重试摘要。若整理后仍超硬上限，返回 INPUT_TOO_LARGE。
+context:
+  compress_ratio: 0.70           # 实际输入达到总窗口的 70% 开始整理，可取 (0,1]。
+  notify_fraction: 0.80          # 用掉整理阈值的 80% 时轻提示，相当于默认总窗口的 56%。
+  summary_max_chars: 1000        # 按 Unicode 码点计，含标点和换行。调低前处理旧摘要，不直接截断。
+  summary_output_tokens: 2400    # 生成预算，不能替代上面的字数检查。
+  summary_retries: 1             # 截断、超长、无效或未更新时最多重试一次。
+  keep_recent_turns: 4           # 整理后保留近四轮原文和配方，硬限紧张时优先保留最近一轮。
+  session_max_bytes: 8388608     # ELS 单会话公开问答紧凑 UTF-8 JSON 建议上限 8 MiB。
+  # 提前整理需同时满足历史长度、连续次数和每次耗时。按会话与部署隔离样本。
+  # ELS 通过 recent_first_call_ms 回传近期样本。整理成功、失败轮次、取消或缺样时清空，切换部署时只保留新样本。
+  latency:
+    enabled: false               # 默认关闭。开启后允许提前整理，70% 规则仍独立生效。
+    slow_ms: 10000               # 慢请求阈值，按每轮首次主推理从发出到完整响应计时。
+    consecutive: 2               # 同一会话和部署下，连续多少个已完成轮次达到慢请求阈值。
+    min_history_tokens: 8192     # 历史太短时不因慢请求提前整理。
+
+agent:
+  max_generations: 12            # 单轮主模型调用上限。工具回填后的生成和最终回答也占次数。
+  max_sql_calls: 12              # 每轮 SQL 尝试总数，含失败。
+  max_repairs: 1                 # 无来源判断拒绝后最多纠正一次，不能重置其他配额。
+  timeout_seconds: 120           # 整轮秒数，含整理、推理、查库、脚本及纠正。上游超时需留余量。
+  max_question_chars: 4000       # 用户消息长度上限，超出时不静默裁剪。
+
+data:
+  query_rows: 6000               # 单次 SQL 返回行数上限，不能大于 turn_rows。库内聚合按返回行计。
+  turn_rows: 12000               # 本轮累计行数上限，多次查询共享。
+  query_columns: 48              # 结果列数上限。
+  query_bytes: 12582912          # 单次返回行的编码体积和 DataFrame 深度内存分别受此上限约束。
+  workspace_bytes: 67108864      # 本轮全部 DataFrame 深度内存上限 64 MiB。
+  query_seconds: 20              # 数据库读取时限。
+  small_rows: 12                 # 完整结果需同时满足行数、列数及字节限制，否则仅显示预览。
+  small_columns: 10              # 小表最大列数。
+  small_bytes_exclusive: 2800    # 小结果紧凑 JSON 字节数必须严格小于该值。
+  preview_rows: 3                # 结构预览上限，不能用预览推断全量。
+
+sandbox:
+  runtime: podman                # 首版 rootless Podman，每次脚本使用新容器。
+  memory_bytes: 1073741824       # 单容器 1 GiB，并发总额另受整机约束。
+  cpus: 2                        # CPU 配额，联调时验证实际生效。
+  pids: 48                       # 容器进程上限。
+  tmpfs_bytes: 33554432          # 32 MiB 临时内存文件系统，执行结束释放。
+  timeout_seconds: 30            # 脚本时限，与整轮剩余时限取较小者。
+  report_bytes: 4096             # 单个 report 的 JSON 编码字节上限，不能大于 output_bytes。
+  output_bytes: 16384            # 标准输出和错误输出各自的字节上限，需为协议消息预留空间。
+
+service:
+  max_active: 2                   # 单进程并发提问上限，超出返回 429。调高前核对工作区与容器总内存。

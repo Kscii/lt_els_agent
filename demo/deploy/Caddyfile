@@ -1,0 +1,17 @@
+{
+    admin off
+    persist_config off
+}
+
+# Keep the listener private behind an HTTPS tunnel by default.
+{$DEMO_SITE:http://127.0.0.1:18788} {
+    bind {$DEMO_BIND:127.0.0.1}
+    basic_auth {
+        demo {$DEMO_PASSWORD_HASH}
+    }
+    header Cache-Control "private, no-store"
+    reverse_proxy 127.0.0.1:{$DEMO_PORT:8787} {
+        header_up Host 127.0.0.1:{$DEMO_PORT:8787}
+        header_up -Authorization
+    }
+}

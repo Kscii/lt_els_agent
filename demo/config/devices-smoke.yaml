@@ -1,0 +1,4 @@
+workshop: {W01: 一车间, W02: 二车间}
+productionLine: {L01: 一线, L02: 二线}
+equipment: {E01: 一号机, E02: 二号机, E03: 三号机, E04: 四号机}
+point: {TEMP_01: 温度, CURRENT_01: 电流, PROD_01: 产量, PRESS_01: 压力, VOLT_01: 电压, VIB_01: 振动, SPEED_01: 速度, HUM_01: 湿度}

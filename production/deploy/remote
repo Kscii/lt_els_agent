@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Usage: deploy/remote user@linux-host preflight|publish|rollback|status|start|restart|stop|logs
+set -euo pipefail
+cd "$(dirname "$0")/.."
+host=${1:?ssh alias}
+[[ "$host" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$ ]] || exit 2
+opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes)
+case ${2:-preflight} in
+preflight)
+    ssh "${opts[@]}" "$host" bash -s < deploy/preflight.sh
+    ssh "${opts[@]}" "$host" 'systemctl --user show-environment >/dev/null';;
+publish|rollback)
+    mode=$2
+    tag=$(date -u +%Y%m%dT%H%M%S)-$$
+    if [[ $mode = publish ]]; then
+        bash deploy/remote "$host" preflight
+        ssh "${opts[@]}" "$host" "umask 077; mkdir -p lt-els-production/releases/$tag"
+        rsync -rp --exclude='__pycache__' --exclude='.*' --exclude='*.key' --exclude='*.pem' --exclude='*.crt' \
+            -e "ssh ${opts[*]}" --exclude=deployment.yaml --exclude=devices.yaml agent mcp config deploy prompts skills pyproject.toml uv.lock "$host:lt-els-production/releases/$tag/"
+    fi
+    ssh "${opts[@]}" "$host" bash -s -- "$mode" "$tag" <<'REMOTE'
+set -euo pipefail
+umask 077
+cd "$HOME/lt-els-production"
+export ELS_STATE=$PWD/state ELS_DEPLOYMENT=$PWD/site/deployment.yaml
+if [[ -f runtime.env ]]; then set -a; source ./runtime.env; set +a; fi
+old=$(readlink current || true)
+if [[ $1 = publish ]]; then
+    new=releases/$2
+    bash "$new/deploy/manage" prepare
+else
+    new=$(readlink previous)
+fi
+activate() {
+    if [[ -f $1/deploy/lt-els-agent.service ]]; then
+        bash "$1/deploy/manage" activate
+    else
+        # Rollback to a release predating systemd.
+        systemctl --user disable --now lt-els-agent.service
+        bash "$1/deploy/manage" start
+    fi
+}
+test -x "$new/.venv/bin/python"
+if activate "$new"; then
+    if [[ -n $old ]]; then ln -sfnT "$old" previous; fi
+    ln -sfnT "$new" current
+else
+    if [[ -n $old ]]; then activate "$old"; fi
+    exit 1
+fi
+REMOTE
+;;
+status|start|restart|stop|logs) ssh "${opts[@]}" "$host" "cd lt-els-production; export ELS_STATE=\$PWD/state ELS_DEPLOYMENT=\$PWD/site/deployment.yaml; if test -f runtime.env; then set -a; . ./runtime.env; set +a; fi; bash current/deploy/manage $2";;
+*) exit 2;;
+esac

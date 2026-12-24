@@ -1,0 +1,22 @@
+[Unit]
+Description=LT ELS Agent
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+# deploy/manage adds the release directory and non-secret paths here.
+ExecStartPre=/usr/bin/bash deploy/manage verify-start
+ExecStart=/usr/bin/bash deploy/manage serve
+ExecStartPost=/usr/bin/bash deploy/manage wait-ready
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=180s
+TimeoutStopSec=150s
+KillMode=mixed
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

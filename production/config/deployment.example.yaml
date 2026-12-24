@@ -1,0 +1,15 @@
+# 复制到部署机私有目录，设置 ELS_DEPLOYMENT 为该文件的绝对路径。
+company: null                     # 必填，单个企业在 TDengine 的 company 标签值
+catalog_version: null             # 逻辑字段、设备或口径改变时递增，纯物理改名可沿用
+# catalog_file: catalog.yaml       # 可选，现场独立副本。相对本文件，省略时用项目 config/catalog.yaml
+devices_file: devices.yaml        # 相对于本文件，或填绝对路径
+client_cn: null                   # 受信任 ELS 客户端证书的 CN
+bind: 127.0.0.1                   # 只监听本机，跨机部署改为受控内网地址
+model_url: http://127.0.0.1:8080/v1  # Strata 服务地址
+tdengine:
+  host: 127.0.0.1                 # taosAdapter 主机
+  port: 6041                      # WebSocket 端口
+  username: null                  # 必填，只给指定两个库读取权限
+  password_file: reader.key       # 相对 ELS_STATE，或填绝对路径
+  raw: els_data_original          # 原始库
+  business: els_data              # 业务库

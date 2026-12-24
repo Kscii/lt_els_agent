@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd -P "$(dirname "$0")/.."
+python=$PWD/.venv/bin/python
+. deploy/process.sh
+if [[ ${1:-} == --dev ]]; then
+    shift
+    dev=1
+    export ELS_STATE=${ELS_STATE:-$PWD/.runtime}
+    export ELS_DEPLOYMENT=${ELS_DEPLOYMENT:-$PWD/config/deployment.yaml}
+else
+    dev=0
+    site=$HOME/lt-els-production
+    export ELS_STATE=${ELS_STATE:-$site/state}
+    export ELS_DEPLOYMENT=${ELS_DEPLOYMENT:-$site/site/deployment.yaml}
+    if [[ -f $site/runtime.env ]]; then set -a; source "$site/runtime.env"; set +a; fi
+    . deploy/service.sh
+fi
+export ELS_PORT=${ELS_PORT:-18443}
+check() {
+    "$python" - <<'PY'
+import os, socket
+from agent.settings import SITE
+with socket.create_connection((SITE.bind, int(os.environ["ELS_PORT"])), timeout=2):
+    pass
+PY
+}
+prepare() {
+    [[ -s $ELS_DEPLOYMENT ]] || { echo '需要现场配置 ELS_DEPLOYMENT，请参照 config/deployment.example.yaml' >&2; exit 2; }
+    bash deploy/preflight.sh
+    uv sync --frozen --python 3.12 --no-dev
+    "$python" -m deploy.verify
+    bash deploy/sandbox.sh
+}
+dev_start() {
+    mkdir -p "$ELS_STATE"
+    "$python" -m deploy.verify
+    start_process service agent.server check
+}
+case ${1:-help} in
+  preflight) bash deploy/preflight.sh; if (( ! dev )); then check_systemd; fi; exit 0;;
+  check-catalog) exec "$python" -m deploy.verify --catalog-only;;
+  prepare) prepare; exit 0;;
+esac
+if (( dev )); then
+    case ${1:-help} in
+      up) prepare; stop_process service agent.server; dev_start;;
+      start) dev_start;;
+      restart) stop_process service agent.server; dev_start;;
+      stop) stop_process service agent.server;;
+      status) running service agent.server && check && echo "agent ready on port $ELS_PORT" || { echo 'not ready'; exit 1; };;
+      logs) tail -80 "$ELS_STATE/service.log";;
+      *) echo 'deploy/manage --dev preflight|check-catalog|prepare|up|start|restart|status|logs|stop'; exit 2;;
+    esac
+else
+    case ${1:-help} in
+      up) check_systemd; prepare; install_service;;
+      activate) check_systemd; install_service;;
+      start|restart|stop) systemctl --user "$1" "$unit";;
+      status) systemctl --user --no-pager status "$unit";;
+      logs) journalctl --user -u "$unit" -n 80 --no-pager;;
+      verify-start) "$python" -m deploy.verify; check_port free;;
+      serve) exec "$python" -m agent.server;;
+      wait-ready) check_port ready;;
+      *) echo 'deploy/manage [--dev] preflight|check-catalog|prepare|up|start|restart|status|logs|stop'; exit 2;;
+    esac
+fi

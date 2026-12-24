@@ -1,0 +1,184 @@
+# 面向 ELS / 模型的逻辑名保持不变。只有左右两边名字不同时才填映射。
+# 同一字段在多张表改名，在下一行写 mapping: {id: ts, equipment: device_code}
+mapping: {}                     # 全局逻辑名 → TDengine 实际列名，含标签，表内 mapping 优先
+grains:                         # dimension 的实际取值及窗口秒数，供模型和 SQL 校验共用
+  DAY: 86400
+  HOUR: 3600
+  TEN_MINUTES: 600
+
+# 每张表可以单独配置，下方为写在 title 同级的例子。名称只填标识符，不填 SQL。
+# source: output_v2             # 实际表名，省略时与逻辑表名一致
+# database: business            # deployment.yaml 中的库，默认 business，原始库填 raw
+# mapping: {totalProduction: qty_total, id: window_ts}
+# hidden: [batchCode]           # 追加禁用字段，company 与 createTimeMillis 始终禁用
+# event_start: startTime        # 事件表开始列的逻辑名，结束列固定为 endTime。普通表用 id
+# hint: ...                     # 表级说明，不放受限字段或设备信息
+# columns 每列一行。type 为实际类型，note 为业务解释，unit 只标注单位，不换算数值。
+# tags 只列真实标签。新增逻辑字段后需 ELS 显式授权，未列入目录的数据库字段不可查询。
+tables:
+  raw_data:
+    title: 原始点位
+    database: raw
+    hint: 按采集时间统计，缺值不能当零。
+    columns:
+      id: {type: TIMESTAMP, note: 采集事件时间（业务时间，毫秒）}
+      createTimeMillis: {type: TIMESTAMP, note: ELS 接收/写入时间（当前毫秒）}
+      dataName: {type: BINARY(100), note: 点位名称}
+      rawData: {type: BINARY(200), note: 字符串原始值，数值分析先筛选正常状态和数值类型，再 CAST(rawData AS DOUBLE)}
+      status: {type: TINYINT, note: 点位状态，1 正常、0 异常、-10 数据回退}
+      dataType: {type: BINARY(20), note: 数据类型}
+      dataClassification: {type: BINARY(20), note: 点位业务分类（PointDataClassification 枚举名）}
+    tags:
+      company: BINARY(50)
+      workshop: BINARY(50)
+      productionLine: BINARY(50)
+      equipment: BINARY(50)
+      point: BINARY(50)
+
+  result_production:
+    title: 产量结果
+    columns:
+      id: {type: TIMESTAMP, note: 维度窗口起始时间}
+      createTimeMillis: {type: TIMESTAMP, note: 结果写入时间（毫秒）}
+      totalProduction: {type: BIGINT, note: 总产量，含不良品, unit: 件}
+      qualifiedNum: {type: BIGINT, note: 合格品数量, unit: 件}
+      unqualifiedNum: {type: BIGINT, note: 不良品数量, unit: 件}
+      productionSpeed: {type: DOUBLE, note: 生产速度（每分钟）}
+      ratedSpeed: {type: DOUBLE, note: 额定速度（来自设备配置）}
+    tags:
+      company: BINARY(50)
+      workshop: BINARY(50)
+      productionLine: BINARY(50)
+      equipment: BINARY(50)
+      dimension: BINARY(50)
+
+  result_time:
+    title: 时间结果
+    columns:
+      id: {type: TIMESTAMP, note: 维度窗口起始时间}
+      createTimeMillis: {type: TIMESTAMP, note: 结果写入时间（毫秒）}
+      inputTime: {type: BIGINT, note: 总投入时间, unit: 毫秒}
+      loadTime: {type: BIGINT, note: 负荷时间, unit: 毫秒}
+      moveTime: {type: BIGINT, note: 稼动时间, unit: 毫秒}
+      scheduledTime: {type: BIGINT, note: 计划时间, unit: 毫秒}
+      unScheduledTime: {type: BIGINT, note: 非计划停机时间, unit: 毫秒}
+    tags:
+      company: BINARY(50)
+      workshop: BINARY(50)
+      productionLine: BINARY(50)
+      equipment: BINARY(50)
+      dimension: BINARY(50)
+
+  result_loss:
+    title: 损失结果
+    columns:
+      id: {type: TIMESTAMP, note: 维度窗口起始时间}
+      createTimeMillis: {type: TIMESTAMP, note: 结果写入时间（毫秒）}
+      freeTime: {type: BIGINT, note: 闲置时间, unit: 毫秒}
+      faultTime: {type: BIGINT, note: 故障时间, unit: 毫秒}
+      adjustTime: {type: BIGINT, note: 调整设置时间, unit: 毫秒}
+      idlingTime: {type: BIGINT, note: 停顿空转时间, unit: 毫秒}
+      lowSpeedTime: {type: DOUBLE, note: 速度下降损失, unit: 毫秒}
+      reworkTime: {type: DOUBLE, note: 缺陷返工损失, unit: 毫秒}
+    tags:
+      company: BINARY(50)
+      workshop: BINARY(50)
+      productionLine: BINARY(50)
+      equipment: BINARY(50)
+      dimension: BINARY(50)
+
+  result_oee:
+    title: OEE 结果
+    columns:
+      id: {type: TIMESTAMP, note: 与产量结果对齐的维度窗口起始时间}
+      createTimeMillis: {type: TIMESTAMP, note: 结果写入时间（毫秒）}
+      oee: {type: DOUBLE, note: 综合效率 OEE}
+      timeAva: {type: DOUBLE, note: 时间稼动率}
+      equAva: {type: DOUBLE, note: 性能稼动率}
+      qualifiedAva: {type: DOUBLE, note: 良品率}
+    tags:
+      company: BINARY(50)
+      workshop: BINARY(50)
+      productionLine: BINARY(50)
+      equipment: BINARY(50)
+      dimension: BINARY(50)
+
+  result_status:
+    title: 设备状态窗口
+    event_start: startTime
+    columns:
+      id: {type: TIMESTAMP, note: 窗口结果时间（TDengine 结果时间戳）}
+      createTimeMillis: {type: TIMESTAMP, note: 结果写入时间（毫秒）}
+      startTime: {type: TIMESTAMP, note: 状态窗口开始时间}
+      endTime: {type: TIMESTAMP, note: 状态窗口结束时间}
+      statusCode: {type: INT, note: 状态值（如 1 自动、2 手动、3 闲置、4 故障等）}
+      statusCount: {type: BIGINT, note: 状态统计次数}
+    tags:
+      company: BINARY(50)
+      workshop: BINARY(50)
+      productionLine: BINARY(50)
+      equipment: BINARY(50)
+
+  result_error:
+    title: 故障窗口
+    event_start: startTime
+    columns:
+      id: {type: TIMESTAMP, note: 窗口结果时间}
+      createTimeMillis: {type: TIMESTAMP, note: 结果写入时间（毫秒）}
+      startTime: {type: TIMESTAMP, note: 故障窗口开始时间}
+      endTime: {type: TIMESTAMP, note: 故障窗口结束时间}
+      statusCode: {type: INT, note: 故障状态值}
+      statusCount: {type: BIGINT, note: 状态统计次数}
+      level: {type: INT, note: 故障等级（WarnLevel 枚举值）}
+      refer: {type: NCHAR(1000), note: 故障描述 / 引用说明 NCHAR(1000)}
+    tags:
+      company: BINARY(50)
+      workshop: BINARY(50)
+      productionLine: BINARY(50)
+      equipment: BINARY(50)
+      point: BINARY(50)
+      hexId: BINARY(50)
+
+  result_early_warn:
+    title: 预警窗口
+    event_start: startTime
+    columns:
+      id: {type: TIMESTAMP, note: 窗口结果时间}
+      createTimeMillis: {type: TIMESTAMP, note: 结果写入时间（毫秒）}
+      startTime: {type: TIMESTAMP, note: 预警窗口开始时间}
+      endTime: {type: TIMESTAMP, note: 预警窗口结束时间}
+      statusCode: {type: INT, note: 预警状态值（1 发生、0 正常）}
+      statusCount: {type: BIGINT, note: 状态统计次数}
+      pointClass: {type: INT, note: 点位类别：0 默认 / 1 温度 / 2 震动 / 3 噪音 / 4 位移}
+      ruleClass: {type: INT, note: 规则类别：0 空规则 / 1 基础阈值 / 2 连续阈值 / 3 连续阈值 + 测点联动}
+      refer: {type: NCHAR(1000), note: 预警描述 NCHAR(1000)}
+    tags:
+      company: BINARY(50)
+      workshop: BINARY(50)
+      productionLine: BINARY(50)
+      equipment: BINARY(50)
+      point: BINARY(50)
+      hexId: BINARY(50)
+
+  result_plan:
+    title: 生产计划结果
+    event_start: beginTime
+    columns:
+      id: {type: TIMESTAMP, note: 计划开始时间}
+      createTimeMillis: {type: TIMESTAMP, note: 结果写入时间（毫秒）}
+      beginTime: {type: TIMESTAMP, note: 计划开始时间}
+      endTime: {type: TIMESTAMP, note: 计划结束时间}
+      totalProduction: {type: BIGINT, note: 总产量，含不良品, unit: 件}
+      qualifiedNum: {type: BIGINT, note: 合格品数量, unit: 件}
+      unqualifiedNum: {type: BIGINT, note: 不良品数量, unit: 件}
+      inputTime: {type: BIGINT, note: 总投入时间, unit: 毫秒}
+      loadTime: {type: BIGINT, note: 负荷时间, unit: 毫秒}
+      moveTime: {type: BIGINT, note: 稼动时间, unit: 毫秒}
+      scheduledTime: {type: BIGINT, note: 计划时间, unit: 毫秒}
+      unScheduledTime: {type: BIGINT, note: 非计划停机时间, unit: 毫秒}
+      planCode: {type: BINARY(50), note: 计划单号}
+      batchCode: {type: BINARY(50), note: 批次编号}
+    tags:
+      company: BINARY(50)
+      workshop: BINARY(50)
+      productionLine: BINARY(50)

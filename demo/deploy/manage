@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+# Only the opt-in Agent gets the provider secret, never npm, ELS, or the seed scripts.
+api_key=${DASHSCOPE_API_KEY:-}
+unset DASHSCOPE_API_KEY ELS_DEMO_ONLINE
+cd "$(dirname "$0")/.."
+. deploy/env.sh
+. "$PROD/deploy/process.sh"
+mkdir -p "$ELS_STATE"
+python=$DEMO/.venv/bin/python
+
+agent_check() {
+    local tls=$ELS_STATE/tls
+    test "$(curl -sS --noproxy '*' --connect-timeout 2 --max-time 4 -o /dev/null -w '%{http_code}' \
+        --cacert "$tls/ca.crt" --cert "$tls/client.crt" --key "$tls/client.key" \
+        -X POST "https://127.0.0.1:$ELS_PORT/internal/agent/v1/run")" = 415
+}
+web_check() { curl -fsS --noproxy '*' --max-time 3 "http://127.0.0.1:$DEMO_PORT/api/config" >/dev/null; }
+stop() {
+    stop_process els backend.server
+    stop_process service bench.qwen
+    stop_process service bench.lab
+    stop_process service agent.server
+}
+start() {
+    local module=${1:-agent.server}
+    if [[ $module == bench.qwen ]]; then
+        export ELS_DEMO_ONLINE=1
+    elif [[ ${2:-} != replace ]] && running service bench.qwen; then
+        echo "请使用 restart 切回本地推理" >&2
+        return 1
+    fi
+    # Validate before stopping a working deployment.
+    "$python" -m deploy.verify
+    if [[ ${2:-} == replace ]]; then stop; fi
+    if [[ $module == bench.qwen ]]; then
+        DASHSCOPE_API_KEY="$api_key" start_process service "$module" agent_check
+        echo "Qwen4 北京区在线 API，首次提问时验证密钥。仅使用模拟数据。"
+    else
+        start_process service "$module" agent_check
+    fi
+    if ! start_process els backend.server web_check; then stop; return 1; fi
+    echo "LT ELS Agent   http://127.0.0.1:$DEMO_PORT"
+}
+build() {
+    (cd frontend
+     if [[ ! -e node_modules/.lt-lock ]] || ! cmp -s package-lock.json node_modules/.lt-lock; then
+         # Prefetch the locked native package. npm can silently skip optional downloads.
+         local binary="@esbuild/$(node -p 'process.platform + "-" + process.arch')"
+         npm cache add --prefer-offline "$(node -p "require('./package-lock.json').packages['node_modules/$binary'].resolved")"
+         npm ci --prefer-offline --include=optional --ignore-scripts --no-audit --no-fund
+         node -e 'require("esbuild").transformSync("")'
+         cp package-lock.json node_modules/.lt-lock
+     fi
+     npm run build)
+}
+prepare() {
+    bash deploy/preflight.sh
+    UV_PROJECT_ENVIRONMENT="$DEMO/.venv" uv sync --project "$PROD" --frozen --python 3.12
+    bash deploy/certs.sh
+    bash "$PROD/deploy/sandbox.sh"
+    bash deploy/db.sh
+    build
+}
+seed() { "$python" -m tdengine.seed "$ELS_PROFILE"; }
+case ${1:-help} in
+  preflight) bash deploy/preflight.sh;;
+  check-catalog) (cd "$PROD"; "$python" -m deploy.verify --catalog-only);;
+  prepare) prepare;;
+  build) build;;
+  seed) seed;;
+  up|up-api)
+    service=agent.server
+    if [[ $1 == up-api ]]; then
+        service=bench.qwen
+        echo "仅限模拟数据。提问、历史和工具结果会发给千问北京区，按量计费。"
+        if [[ -z $api_key && -t 0 ]]; then
+            read -rsp "北京区 API Key（输入不回显）: " api_key
+            echo
+        fi
+        [[ -n ${api_key//[[:space:]]/} ]] || { echo "缺少 DASHSCOPE_API_KEY" >&2; exit 2; }
+    fi
+    prepare
+    if ! grep -q '"total"' "$ELS_STATE/$ELS_PROFILE-manifest.json" 2>/dev/null; then seed; fi
+    start "$service" replace;;
+  lab) start bench.lab replace;;
+  start) start;;
+  restart) start agent.server replace;;
+  status) { running service agent.server || running service bench.lab || running service bench.qwen; } && agent_check &&
+    running els backend.server && web_check && echo "ready http://127.0.0.1:$DEMO_PORT" || { echo 'not ready'; exit 1; };;
+  logs) tail -40 "$ELS_STATE/service.log" "$ELS_STATE/els.log";;
+  stop) stop;;
+  *) echo 'deploy/manage preflight|check-catalog|prepare|build|seed|up|up-api|lab|start|restart|status|logs|stop'; exit 2;;
+esac

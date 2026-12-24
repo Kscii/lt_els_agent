@@ -1,0 +1,19 @@
+as_of: "2026-01-01T09:02:00+08:00"
+timezone: Asia/Shanghai
+accounts:
+  all:
+    name: 完全访问权限
+    targets: [{workshop: W01}, {workshop: W02}, {workshop: W03}, {workshop: W04}]
+  workshop:
+    name: 一车间权限
+    targets: [{workshop: W01}]
+  line:
+    name: 一车间一线权限
+    targets: [{workshop: W01, productionLine: L01}]
+  metrics:
+    name: 仅一车间一线业务指标权限
+    targets: [{workshop: W01, productionLine: L01}]
+    exclude: [raw_data]
+  none:
+    name: 无数据权限
+    targets: []

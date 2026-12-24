@@ -1,0 +1,31 @@
+{
+  "name": "lt-els-demo",
+  "type": "module",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "check": "vue-tsc --noEmit",
+    "build": "npm run check && vite build",
+    "e2e": "playwright test",
+    "format": "prettier --write src e2e *.ts"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "2.3.2",
+    "@lucide/vue": "1.96.0",
+    "dompurify": "3.5.2",
+    "element-plus": "2.14.10",
+    "markdown-it": "15.2.1",
+    "vue": "3.5.25"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/markdown-it": "14.2.0",
+    "@types/node": "22.20.8",
+    "@vitejs/plugin-vue": "6.1.2",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vue-tsc": "3.4.4"
+  }
+}

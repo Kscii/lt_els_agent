@@ -1,0 +1,13 @@
+company: factory_a
+catalog_version: mock-smoke-1
+devices_file: devices-smoke.yaml
+client_cn: els-client
+bind: 127.0.0.1
+model_url: http://127.0.0.1:8080/v1
+tdengine:
+  host: 127.0.0.1
+  port: 26041
+  username: elsreader
+  password_file: elsreader.key
+  raw: lt_smoke_raw
+  business: lt_smoke_data

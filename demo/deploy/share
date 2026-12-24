@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Run in the foreground. Never pass the plaintext password in command-line arguments.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+if [[ -z ${DEMO_PASSWORD_HASH:-} ]]; then
+    [[ -t 0 ]] || { echo "请交互式设置演示密码或提供 DEMO_PASSWORD_HASH" >&2; exit 2; }
+    echo '演示账号 demo，请设置本次访问密码。' >&2
+    DEMO_PASSWORD_HASH=$(caddy hash-password)
+fi
+[[ -n $DEMO_PASSWORD_HASH ]] || exit 2
+export DEMO_PASSWORD_HASH
+exec caddy run --config ./Caddyfile --adapter caddyfile

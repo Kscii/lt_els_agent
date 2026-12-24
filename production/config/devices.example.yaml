@@ -1,0 +1,5 @@
+# 各级现场编码与中文别名。编码在同一级别中应有一致的含义，查询仍需完整上级路径。
+workshop: {ASSEMBLY: 装配车间}
+productionLine: {NORTH: 北线}
+equipment: {PRESS: 冲压机}
+point: {POWER: 功率}
